@@ -40,6 +40,8 @@ class RatioHistoryStore:
         trading_dates: Sequence[date],
         bars: Mapping[str, Sequence[Mapping]],
         now: datetime,
+        *,
+        calendar_note: str = "",
     ) -> None:
         calendar = sorted(set(trading_dates))
         all_m1 = build_ratio_series(
@@ -81,6 +83,10 @@ class RatioHistoryStore:
             message = f"{'、'.join(shortages)} 可用历史不足 20 个交易日" if shortages else ""
         else:
             message = "最近 20 个交易日暂无有效的一小时交易数据"
+        if calendar_note:
+            message = " · ".join(filter(None, (calendar_note, message)))
+            for key, detail in series_messages.items():
+                series_messages[key] = " · ".join(filter(None, (calendar_note, detail)))
         self._replace({
             "contracts": contracts,
             "m_plus_1": m1,

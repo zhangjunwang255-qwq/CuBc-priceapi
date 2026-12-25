@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import threading
 import time
 from contextlib import suppress
 from datetime import date, datetime, timedelta
+
+import requests
 
 try:
     from .config import (
@@ -79,6 +82,7 @@ class CalendarLoader:
         self._lock = threading.Lock()
         self._loaded_on: date | None = None
         self._dates: list[date] = []
+        self._holidays: set[date] = set()
         self._error: str | None = None
         self._pending = False
         self._retry_at = 0.0
@@ -96,11 +100,9 @@ class CalendarLoader:
 
     def _load(self, api, day: date) -> None:
         try:
-            frame = api.get_trading_calendar(
-                day - timedelta(days=90), day + timedelta(days=7)
-            )
-            dates = [value.date() if hasattr(value, "date") else value
-                     for value in frame.loc[frame["trading"], "date"]]
+            dates = self._trading_dates(api, day)
+            if not dates:
+                raise ValueError("交易日历为空")
             with self._lock:
                 self._dates = dates
                 self._loaded_on = day
@@ -108,12 +110,54 @@ class CalendarLoader:
                 self._retry_at = 0.0
         except Exception as exc:
             with self._lock:
-                self._error = f"交易日历暂不可用: {exc}"
+                self._error = "交易日历暂不可用，系统将自动重试"
                 self._retry_at = time.monotonic() + 60
             log.warning("Trading calendar unavailable: %s", exc)
         finally:
             with self._lock:
                 self._pending = False
+
+    def _trading_dates(self, api, day: date) -> list[date]:
+        start, end = day - timedelta(days=90), day + timedelta(days=7)
+        # Only night-session mapping needs the lookahead. Keep all known
+        # dates through December even if next year's calendar is missing.
+        ends = [end]
+        if end.year != day.year:
+            ends.append(date(day.year, 12, 31))
+        for until in ends:
+            try:
+                frame = api.get_trading_calendar(start, until)
+            except Exception as exc:
+                # TqSdk 3.x raises a plain Exception for out-of-range dates.
+                if until.year == day.year and "交易日历可以处理的范围" not in str(exc):
+                    raise
+                continue
+            return [value.date() if hasattr(value, "date") else value
+                    for value in frame.loc[frame["trading"], "date"]]
+
+        return self._dates_from_holidays(start, day, end)
+
+    def _dates_from_holidays(self, start: date, day: date, end: date) -> list[date]:
+        """Refresh TqSdk's source without changing its process-wide cache."""
+        required = {start.year, day.year}
+        if not required.issubset({d.year for d in self._holidays}):
+            url = os.getenv(
+                "TQ_CHINESE_HOLIDAY_URL",
+                "https://files.shinnytech.com/shinny_chinese_holiday.json",
+            )
+            response = requests.get(url, timeout=10)
+            response.raise_for_status()
+            values = response.json()
+            if not isinstance(values, list):
+                raise ValueError("天勤节假日数据格式错误")
+            holidays = {date.fromisoformat(value) for value in values}
+            if not required.issubset({d.year for d in holidays}):
+                raise ValueError("天勤节假日数据尚未覆盖查询年份")
+            self._holidays = holidays
+        # Match TqSdk's weekday and holiday filters, only for published years.
+        end = min(end, date(max(self._holidays).year, 12, 31))
+        days = (start + timedelta(days=i) for i in range((end - start).days + 1))
+        return [d for d in days if d.weekday() < 5 and d not in self._holidays]
 
     def snapshot(self) -> tuple[date | None, list[date], str | None]:
         with self._lock:
@@ -195,7 +239,7 @@ class TqSdkWorker:
                 quotes = {symbol: api.get_quote(symbol) for symbol in active_symbols}
                 initialized: set[str] = set()
                 klines = {}
-                calendar_loaded_on = None
+                calendar_version = None
                 history_initialized = False
                 subscription = {"pending": False, "retry_at": 0, "changed": False}
 
@@ -268,15 +312,19 @@ class TqSdkWorker:
 
                     if self.ratio_store is not None and klines:
                         try:
-                            calendar_loader.request(api, current_time.date())
+                            today = current_time.date()
+                            calendar_loader.request(api, today)
                             ready_on, calendar_dates, calendar_error = calendar_loader.snapshot()
-                            if ready_on != current_time.date():
+                            if not calendar_dates:
                                 self.ratio_store.set_unavailable(
                                     calendar_error or "正在加载交易日历"
                                 )
                                 continue
-                            calendar_changed = calendar_loaded_on != ready_on
-                            calendar_loaded_on = ready_on
+                            note = ""
+                            if ready_on != today and calendar_dates[-1] <= today:
+                                note = f"交易日历更新中，已确认至 {calendar_dates[-1]}"
+                            version = (ready_on, note)
+                            calendar_changed = calendar_version != version
                             changed = (not history_initialized or calendar_changed
                                        or self.ratio_store.needs_finalization(current_time) or any(
                                 api.is_changing(frame.iloc[-1], ["datetime", "close", "volume"])
@@ -289,7 +337,9 @@ class TqSdkWorker:
                                     {symbol: frame.to_dict("records")
                                      for symbol, frame in klines.items()},
                                     current_time,
+                                    calendar_note=note,
                                 )
+                                calendar_version = version
                                 history_initialized = True
                         except Exception as exc:
                             self.ratio_store.set_unavailable(f"一小时历史数据暂不可用: {exc}")

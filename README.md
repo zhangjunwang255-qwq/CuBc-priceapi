@@ -103,6 +103,12 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8000
 
 `/api/dashboard` 的 `ratio_history_revision` 在历史图表数据变化时递增。页面只在初次打开或修订号变化时拉取 `/api/ratio-history`。该接口返回 `period_seconds: 3600`、`timezone: "Asia/Shanghai"`、`trading_days: 20`、`contracts`、`status`、`message`、`series_messages`、`revision`，以及两组独立的 `m_plus_1` 和 `m_plus_2` 点。每个点包含北京时间 `time`、`ratio` 和表示当前小时尚未结束的 `partial`。仅保留 CU 与 BC 同时刻、均有成交且收盘价有效的小时，因此休市时间不会产生点；历史行情不可用时返回空数组和说明。`series_messages` 分别提示两张图的数据是否覆盖足够的交易日。
 
+### 交易日历更新
+
+后台每天按北京时间更新交易日历。为确定夜盘归属，通常会多查未来 7 天。如果跨年查询超出天勤已加载的日历范围，后台会缩短查询至当年末，保留已确认的历史数据。
+
+如果新年开始后天勤 SDK 仍使用上一年的缓存，后台会从天勤的同一份节假日文件刷新日历。刷新失败时每分钟自动重试。已有日历仍可用于计算历史比值，覆盖不足时图表会标明已确认的日期。未确认的交易日不生成行情点。
+
 ## 测试
 
 ```bash
