@@ -150,7 +150,7 @@
     /* ── 价差 / 比值卡片 ── */
     .metric-row {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 10px;
     }
 
@@ -353,6 +353,10 @@
         <div class="metric-label">M+2 比值</div>
         <div class="metric-value ratio-value" id="arb-m2">—</div>
       </div>
+      <div class="metric-box">
+        <div class="metric-label">比值差 · [(M+1) − (M+2)] × 10000</div>
+        <div class="metric-value spread-value" id="arb-spread">—</div>
+      </div>
     </div>
   </div>
 
@@ -495,6 +499,7 @@
     if (arb) {
       setMetric("arb-m1", arb.m_plus_1_ratio, 4);
       setMetric("arb-m2", arb.m_plus_2_ratio, 4);
+      setMetric("arb-spread", arb.ratio_spread_bps, 0);
     }
   }
 

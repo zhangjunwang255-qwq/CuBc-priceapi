@@ -23,6 +23,33 @@ def bar(close):
 
 
 class RatioApiTests(unittest.TestCase):
+    def dashboard_arb(self, cu1, bc1, cu2, bc2):
+        prices = {
+            "SHFE.cu2609": cu1, "INE.bc2609": bc1,
+            "SHFE.cu2610": cu2, "INE.bc2610": bc2,
+        }
+        with patch.object(main, "store") as quotes:
+            quotes.contracts = CONTRACTS
+            quotes.snapshot.return_value = {
+                symbol: {"has_quote": True, "last_price": price}
+                for symbol, price in prices.items() if price is not None
+            }
+            return main.get_dashboard()["arb"]
+
+    def test_ratio_spread_uses_displayed_ratios_in_near_minus_far_order(self):
+        arb = self.dashboard_arb(72200, 64000, 72100, 64000)
+        self.assertEqual(1.1281, arb["m_plus_1_ratio"])
+        self.assertEqual(1.1266, arb["m_plus_2_ratio"])
+        self.assertEqual(15, arb["ratio_spread_bps"])
+        self.assertEqual(-50, self.dashboard_arb(95150, 85930, 92240, 82930)["ratio_spread_bps"])
+        self.assertEqual(0, self.dashboard_arb(72000, 64000, 72000, 64000)["ratio_spread_bps"])
+
+    def test_ratio_spread_is_null_when_either_ratio_is_unavailable(self):
+        for prices in [(None, 64000, 72100, 64000), (72200, 64000, 72100, 0)]:
+            with self.subTest(prices=prices):
+                arb = self.dashboard_arb(*prices)
+                self.assertIsNone(arb["ratio_spread_bps"])
+
     def test_documented_backend_entrypoint_imports(self):
         backend_dir = Path(__file__).resolve().parents[1] / "backend"
         result = subprocess.run(

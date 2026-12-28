@@ -104,6 +104,13 @@ def _dashboard_payload() -> dict:
     bc_q1, bc_q2 = quotes.get(bc_m1), quotes.get(bc_m2)
     cu1, cu2 = _safe_price(cu_q1), _safe_price(cu_q2)
     bc1, bc2 = _safe_price(bc_q1), _safe_price(bc_q2)
+    ratio_m1 = round(cu1 / bc1, 4) if cu1 is not None and bc1 not in (None, 0) else None
+    ratio_m2 = round(cu2 / bc2, 4) if cu2 is not None and bc2 not in (None, 0) else None
+
+    # Use the published four-decimal ratios so the spread matches the dashboard.
+    ratio_spread_bps = None
+    if ratio_m1 is not None and ratio_m2 is not None:
+        ratio_spread_bps = round((ratio_m1 - ratio_m2) * 10_000)
 
     received_times = [
         q.get("received_at", "") for q in quotes.values() if q.get("received_at")
@@ -131,12 +138,9 @@ def _dashboard_payload() -> dict:
             "quote_m2": bc_q2,
         },
         "arb": {
-            "m_plus_1_ratio": round(cu1 / bc1, 4)
-            if cu1 is not None and bc1 not in (None, 0)
-            else None,
-            "m_plus_2_ratio": round(cu2 / bc2, 4)
-            if cu2 is not None and bc2 not in (None, 0)
-            else None,
+            "m_plus_1_ratio": ratio_m1,
+            "m_plus_2_ratio": ratio_m2,
+            "ratio_spread_bps": ratio_spread_bps,
         },
         "cache_size": len(quotes),
         "update_time": max(received_times, default=""),

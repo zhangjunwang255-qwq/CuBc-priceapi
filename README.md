@@ -67,7 +67,7 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8000
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/dashboard` | CU/BC M+1、M+2 行情、价差和比值 |
+| `GET` | `/api/dashboard` | CU/BC M+1、M+2 行情、价差、比值和比值差 |
 | `GET` | `/api/ratio-history` | 最近 20 个交易日的 M+1 和 M+2 一小时比值序列 |
 | `GET` | `/quote` | 四个合约的全部快照 |
 | `GET` | `/quote?symbol=CU` | 沪铜 M+1，兼容旧调用 |
@@ -97,9 +97,16 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8000
     "price_m1": 69820.0,
     "price_m2": 69910.0,
     "spread": -90.0
+  },
+  "arb": {
+    "m_plus_1_ratio": 1.1247,
+    "m_plus_2_ratio": 1.1244,
+    "ratio_spread_bps": 3
   }
 }
 ```
+
+`/api/dashboard` 和 `/ws/quote` 都返回 `arb.ratio_spread_bps`。比值差按页面显示的四位小数计算，即 `(m_plus_1_ratio - m_plus_2_ratio) × 10000`。结果为有符号整数，两项相等时为 0。任一比值不可用时返回 `null`，页面显示“—”。
 
 `/api/dashboard` 的 `ratio_history_revision` 在历史图表数据变化时递增。页面只在初次打开或修订号变化时拉取 `/api/ratio-history`。该接口返回 `period_seconds: 3600`、`timezone: "Asia/Shanghai"`、`trading_days: 20`、`contracts`、`status`、`message`、`series_messages`、`revision`，以及两组独立的 `m_plus_1` 和 `m_plus_2` 点。每个点包含北京时间 `time`、`ratio` 和表示当前小时尚未结束的 `partial`。仅保留 CU 与 BC 同时刻、均有成交且收盘价有效的小时，因此休市时间不会产生点；历史行情不可用时返回空数组和说明。`series_messages` 分别提示两张图的数据是否覆盖足够的交易日。
 
